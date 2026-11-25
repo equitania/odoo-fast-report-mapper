@@ -271,10 +271,14 @@ def generate_env_template(target_dir: str | None = None) -> str:
 
     env_file = os.path.join(target_dir, ".env")
 
-    if os.path.exists(env_file):
-        raise FileExistsError(f".env file already exists at: {env_file}")
+    # The file will hold credentials: create it owner-only (0600). O_EXCL makes
+    # "already exists" atomic and refuses to follow a (dangling) symlink.
+    try:
+        fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        raise FileExistsError(f".env file already exists at: {env_file}") from None
 
-    with open(env_file, "w", encoding="utf-8") as f:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(ENV_TEMPLATE)
 
     logger.info(f"Generated .env template at: {env_file}")
@@ -443,33 +447,14 @@ def collect_all_reports(path: str) -> list[Any]:
         raise PathDoesNotExistError("ERROR: Please check your Path" + " " + str(ex)) from ex
 
 
-def create_connection_from_env(env_path: str | None = None) -> tuple[Any, str]:
+def _load_dotenv_file(env_path: str | None) -> str:
+    """Locate and load the .env file; return the path that was used.
+
+    ``env_path`` may be a directory or a file. Without it, the current directory is
+    tried first, then python-dotenv auto-discovery in parent directories.
+
+    :raises: ValueError if an explicitly given path does not exist
     """
-    Create OdooConnection object from environment variables (.env file).
-
-    Args:
-        env_path: Optional path to .env file. If None, searches in current directory.
-                  Can be either a directory path or full path to .env file.
-
-    Required environment variables:
-        ODOO_URL: Odoo server URL (e.g., https://odoo.example.com)
-        ODOO_PORT: Odoo server port (e.g., 443 for HTTPS, 8069 for HTTP)
-        ODOO_USER: Odoo username
-        ODOO_PASSWORD: Odoo password
-        ODOO_DATABASE: Odoo database name
-        ODOO_LANGUAGE: Primary language for report names (Odoo locale code, e.g. de_DE, en_US; legacy 'ger'/'eng' supported)
-
-    Optional environment variables:
-        ODOO_COLLECT_YAML: Collect YAML from Odoo (default: False)
-        ODOO_DISABLE_QWEB: Disable QWeb reports (default: True)
-        ODOO_WORKFLOW: Workflow mode (0=mapping, 1=testing, 2=both, default: 0)
-
-    :return: tuple of (OdooConnection, dotenv_path)
-    :raises: ValueError if required environment variables are missing
-    """
-    from ._connection import OdooConnection  # noqa: PLC0415
-
-    # Determine .env file path
     dotenv_path: str
     if env_path:
         # If env_path is a directory, append .env filename
@@ -506,23 +491,14 @@ def create_connection_from_env(env_path: str | None = None) -> tuple[Any, str]:
                 dotenv_path = "(environment variables only)"
                 logger.warning("No .env found via auto-discovery — relying on environment variables only")
 
-    # Required (non-auth) variables
-    required_vars = {
-        "ODOO_URL": "url",
-        "ODOO_PORT": "port",
-        "ODOO_USER": "user",
-        "ODOO_DATABASE": "database",
-        "ODOO_LANGUAGE": "language",
-    }
+    return dotenv_path
 
-    # Check for missing required variables
-    missing_vars = [var for var in required_vars if not os.getenv(var)]
-    if missing_vars:
-        error_msg = f"Missing required environment variables in {dotenv_path}: {', '.join(missing_vars)}"
-        logger.error(error_msg)
-        logger.info("The .env file was loaded successfully — add the missing variables and retry.")
-        raise ValueError(error_msg)
 
+def _resolve_credential(dotenv_path: str) -> tuple[str, str]:
+    """Return ``(credential, auth_method)`` from the environment.
+
+    :raises: ValueError if neither ODOO_API_KEY nor ODOO_PASSWORD is set
+    """
     # Authentication: API-key takes precedence over password (Odoo >= 14)
     api_key = os.getenv("ODOO_API_KEY")
     password = os.getenv("ODOO_PASSWORD")
@@ -542,15 +518,79 @@ def create_connection_from_env(env_path: str | None = None) -> tuple[Any, str]:
         logger.error(error_msg)
         raise ValueError(error_msg)
 
-    # Get required values — all vars validated above via missing_vars check
-    url = os.getenv("ODOO_URL", "")
-    port_str = os.getenv("ODOO_PORT", "")  # guaranteed non-empty by missing_vars check above
+    return credential, auth_method
+
+
+def _parse_port(port_str: str) -> int:
+    """Parse and range-check ODOO_PORT.
+
+    :raises: ValueError if the value is not an integer between 1 and 65535
+    """
     try:
         port = int(port_str)
         if port < 1 or port > 65535:
             raise ValueError(f"Port must be between 1 and 65535, got: {port}")
     except (ValueError, TypeError) as e:
         raise ValueError(f"Invalid ODOO_PORT value: {port_str} — {e}") from e
+    return port
+
+
+def _env_flag(name: str, default: str) -> bool:
+    """Read a boolean environment variable (``true``, ``1`` or ``yes``, case-insensitive)."""
+    return os.getenv(name, default).lower() in ("true", "1", "yes")
+
+
+def create_connection_from_env(env_path: str | None = None) -> tuple[Any, str]:
+    """
+    Create OdooConnection object from environment variables (.env file).
+
+    Args:
+        env_path: Optional path to .env file. If None, searches in current directory.
+                  Can be either a directory path or full path to .env file.
+
+    Required environment variables:
+        ODOO_URL: Odoo server URL (e.g., https://odoo.example.com)
+        ODOO_PORT: Odoo server port (e.g., 443 for HTTPS, 8069 for HTTP)
+        ODOO_USER: Odoo username
+        ODOO_PASSWORD: Odoo password
+        ODOO_DATABASE: Odoo database name
+        ODOO_LANGUAGE: Primary language for report names (Odoo locale code, e.g. de_DE, en_US; legacy 'ger'/'eng' supported)
+
+    Optional environment variables:
+        ODOO_COLLECT_YAML: Collect YAML from Odoo (default: False)
+        ODOO_DISABLE_QWEB: Disable QWeb reports (default: True)
+        ODOO_WORKFLOW: Workflow mode (0=mapping, 1=testing, 2=both, default: 0)
+
+    :return: tuple of (OdooConnection, dotenv_path)
+    :raises: ValueError if required environment variables are missing
+    """
+    from ._connection import OdooConnection  # noqa: PLC0415
+
+    dotenv_path = _load_dotenv_file(env_path)
+
+    # Required (non-auth) variables
+    required_vars = {
+        "ODOO_URL": "url",
+        "ODOO_PORT": "port",
+        "ODOO_USER": "user",
+        "ODOO_DATABASE": "database",
+        "ODOO_LANGUAGE": "language",
+    }
+
+    # Check for missing required variables
+    missing_vars = [var for var in required_vars if not os.getenv(var)]
+    if missing_vars:
+        error_msg = f"Missing required environment variables in {dotenv_path}: {', '.join(missing_vars)}"
+        logger.error(error_msg)
+        logger.info("The .env file was loaded successfully — add the missing variables and retry.")
+        raise ValueError(error_msg)
+
+    credential, auth_method = _resolve_credential(dotenv_path)
+
+    # Get required values — all vars validated above via missing_vars check
+    url = os.getenv("ODOO_URL", "")
+    port_str = os.getenv("ODOO_PORT", "")  # guaranteed non-empty by missing_vars check above
+    port = _parse_port(port_str)
     user = os.getenv("ODOO_USER", "")
     database = os.getenv("ODOO_DATABASE", "")
     language_raw = os.getenv("ODOO_LANGUAGE")
@@ -559,16 +599,8 @@ def create_connection_from_env(env_path: str | None = None) -> tuple[Any, str]:
     language = normalize_language_code(language_raw)
 
     # Get optional values with defaults
-    collect_yaml = os.getenv("ODOO_COLLECT_YAML", "False").lower() in (
-        "true",
-        "1",
-        "yes",
-    )
-    disable_qweb = os.getenv("ODOO_DISABLE_QWEB", "True").lower() in (
-        "true",
-        "1",
-        "yes",
-    )
+    collect_yaml = _env_flag("ODOO_COLLECT_YAML", "False")
+    disable_qweb = _env_flag("ODOO_DISABLE_QWEB", "True")
     try:
         workflow = int(os.getenv("ODOO_WORKFLOW", "0"))
         if workflow not in (0, 1, 2):

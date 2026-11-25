@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68.0", "wheel"]
+requires = ["setuptools>=70.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -41,28 +41,29 @@ dependencies = [
 Homepage = "https://github.com/equitania/odoo-fast-report-mapper"
 "Bug Reports" = "https://github.com/equitania/odoo-fast-report-mapper/issues"
 Documentation = "https://www.ownerp.com/odoo-fastreport"
-"Migration Guide" = "https://github.com/equitania/odoo-fast-report-mapper/blob/main/MIGRATION.md"
+"Migration Guide" = "https://github.com/equitania/odoo-fast-report-mapper/blob/develop/MIGRATION.md"
 Company = "https://www.equitania.de"
 
 [project.scripts]
 odoo-fast-report-mapper = "odoo_fast_report_mapper._cli:start_odoo_fast_report_mapper"
 odoo-fr-mapper = "odoo_fast_report_mapper._cli:start_odoo_fast_report_mapper"
 
-[project.optional-dependencies]
-dev = [
-    "ruff>=0.9.0",
-    "pytest>=9.0",
+# Development tooling lives in dependency groups (PEP 735), not in extras, so it
+# does not appear in the published package metadata. `uv sync` installs "dev".
+[dependency-groups]
+test = [
+    "pytest>=9.0.3",
     "pytest-cov>=7.0",
     "pytest-mock>=3.6.0",
+]
+dev = [
+    { include-group = "test" },
+    "ruff>=0.9.0",
     "mypy>=1.18",
     "types-PyYAML>=6.0.0",
     "types-tqdm>=4.66.0",
     "build>=1.0.0",
-]
-test = [
-    "pytest>=9.0",
-    "pytest-cov>=7.0",
-    "pytest-mock>=3.6.0",
+    "pip-audit>=2.7.0",
 ]
 
 [tool.setuptools.dynamic]
@@ -77,6 +78,9 @@ odoo_fast_report_mapper = ["py.typed"]
 [tool.ruff]
 line-length = 120
 target-version = "py310"
+# Newer ruff also formats Python code blocks in Markdown; the archived planning
+# docs quote code as it was and must not be rewritten.
+extend-exclude = [".planning"]
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "UP", "B", "SIM"]

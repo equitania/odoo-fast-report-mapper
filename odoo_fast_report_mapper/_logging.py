@@ -13,8 +13,10 @@ This module provides:
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import logging.handlers
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -71,6 +73,20 @@ class ColoredFormatter(logging.Formatter):
         record.levelname = levelname
 
         return result
+
+
+class _PrivateRotatingFileHandler(logging.handlers.RotatingFileHandler):
+    """Rotating file handler whose log files are readable by the owner only.
+
+    ``_open`` runs for the first file and again after every rollover, so each
+    freshly created log file ends up 0600 regardless of the process umask.
+    """
+
+    def _open(self) -> Any:
+        stream = super()._open()
+        with contextlib.suppress(OSError):
+            os.chmod(self.baseFilename, 0o600)
+        return stream
 
 
 class LoggerManager:
@@ -167,10 +183,14 @@ class LoggerManager:
         # File handler with rotation
         if log_to_file:
             # Create log directory if it doesn't exist
-            self._log_dir.mkdir(parents=True, exist_ok=True)
+            # Logs name the server, database and user: keep them owner-only.
+            # chmod also tightens a directory created 0755 by an older release.
+            self._log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with contextlib.suppress(OSError):
+                self._log_dir.chmod(0o700)
 
             log_file = self._log_dir / f"{name}.log"
-            file_handler = logging.handlers.RotatingFileHandler(
+            file_handler = _PrivateRotatingFileHandler(
                 log_file, maxBytes=max_bytes, backupCount=backup_count, encoding="utf-8"
             )
             file_handler.setLevel(level)
@@ -210,6 +230,22 @@ class LoggerManager:
             logger.setLevel(level)
             for handler in logger.handlers:
                 handler.setLevel(level)
+
+    def disable_console_logging(self) -> None:
+        """Detach every console (stdout) handler from all managed loggers.
+
+        Used by the ``--json`` CLI mode so human-readable log lines do not pollute
+        the NDJSON event stream on stdout. Each module logger owns its own
+        ``StreamHandler`` instance, so we remove any stdout stream handler from
+        every managed logger. ``RotatingFileHandler`` (a ``FileHandler`` subclass)
+        is kept, so a full log is still written to ``~/.odoo-fast-report-mapper/logs/``.
+        """
+        for logger in self._loggers.values():
+            for handler in list(logger.handlers):
+                # Console handlers are StreamHandlers that are NOT file handlers.
+                if isinstance(handler, logging.StreamHandler) and not isinstance(handler, logging.FileHandler):
+                    logger.removeHandler(handler)
+        self._console_handler = None
 
     def get_log_file_path(self) -> Path:
         """Get the path to the current log file."""
@@ -278,6 +314,14 @@ def set_log_level(level: int) -> None:
 def get_log_file_path() -> Path:
     """Get the path to the current log file."""
     return _manager.get_log_file_path()
+
+
+def disable_console_logging() -> None:
+    """Remove console (stdout) log output while keeping file logging.
+
+    Call this in ``--json`` mode so only NDJSON events reach stdout.
+    """
+    _manager.disable_console_logging()
 
 
 # Convenience functions for common log levels

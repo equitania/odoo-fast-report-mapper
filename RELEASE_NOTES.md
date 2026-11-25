@@ -1,5 +1,29 @@
 # Release Notes
 
+## Version 1.1.0 (25.11.2026)
+
+### Added
+- **Non-interactive & machine-readable CLI modes** — the tool can now be driven end-to-end without any stdin prompts, so a GUI front-end (the new `odoo-fr-mapper-gui` Tauri app) or a CI script can wrap it cleanly:
+  - `--non-interactive` / `-y`: skip the connection confirmation prompt (assume yes). Selection defaults to `all` unless `--select-ids` is given.
+  - `--select-ids 1,3,5` (or `all`): non-interactive report selection — replaces the interactive index prompt for both `--select` (YAML) and collect mode.
+  - `--json`: emit an NDJSON event stream on stdout (one JSON object per line: `connection`, `start`, `report`, `summary`, `done`) instead of human log lines. Implies `--non-interactive`, silences the console logger and the tqdm progress bar so stdout stays parseable (file logging is unaffected). German umlauts are preserved (`ensure_ascii=False`).
+  - `--check-connection`: log in, emit a `connection` event, then exit — backs a GUI "Test connection" button without mapping anything.
+  - `--list-yaml-json`: dump the YAML report files in `--yaml_path` as a JSON array (`filename`, `report_name`, `model`) and exit without opening a connection — backs a GUI report picker.
+- New `EventEmitter` (`_events.py`) — a disabled emitter is a pure no-op, so the human path shares the exact same call sites; `map_reports()` and `test_fast_report_rendering()` gained an optional `emit=` parameter and emit a per-report `report` event (`ok` / `failed` / `skipped`).
+
+### Changed
+- **Distinct process exit codes** (documented behavior change; previously most error paths returned `0`): `0` success, `1` unexpected error, `2` configuration/connection error, `3` aborted (confirmation declined), `4` partial failure (some reports failed). `test_fast_report_rendering()` now returns the list of failed reports (previously `None`), and login failures are caught and reported instead of surfacing as a traceback.
+- 377 tests (was 353): new coverage for the flags, the NDJSON event stream, exit codes, `--list-yaml-json`, `--check-connection`, per-report emission, the `EventEmitter` unit tests, and the file-permission hardening below.
+- Internal refactoring without behavior change: the CLI entry point is split into small helpers per mode (YAML listing, connection summary, selection, collect, workflow, outcome), and `.env` loading, credential resolution and port parsing are separate helpers of `create_connection_from_env()`.
+- Development tooling moved from the `dev` / `test` extras to PEP 735 dependency groups, so it no longer appears in the published package metadata. **`pip install "odoo-fast-report-mapper-equitania[dev]"` no longer exists** — contributors run `uv sync` in a checkout instead. `pip-audit` is part of the `dev` group (`uv run pip-audit`).
+- Build requires `setuptools>=70.1` (builds wheels natively; the separate `wheel` build requirement is gone).
+- CI installs with `uv sync --locked` and no longer triggers on the non-existent `main` branch; the "Migration Guide" project URL on PyPI now points to `develop` (the `main` link was dead).
+- Dev/test dependency floor `pytest>=9.0.3` (9.0.2 is affected by GHSA-6w46-j5rx-g56g, vulnerable tmpdir handling); `uv.lock` refreshed. Development environments only — the published package is unaffected.
+
+### Security
+- `--init` now creates the `.env` template owner-only (`0600`) instead of with the default umask (usually world-readable `0644`), since the file is meant to hold `ODOO_PASSWORD` / `ODOO_API_KEY`. The file is created atomically (`O_EXCL`), so a dangling `.env` symlink is refused instead of being written through. An existing `.env` is not touched — tighten it yourself with `chmod 600 .env`.
+- The log directory `~/.odoo-fast-report-mapper/logs` is now `0700` and log files `0600` (previously `0755` / `0644`). Logs contain no credentials, but they do name the server, database and user. A directory created by an older release is tightened on the next run.
+
 ## Version 1.0.3 (30.06.2026)
 
 ### Added

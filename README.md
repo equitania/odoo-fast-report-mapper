@@ -40,6 +40,7 @@ Nutzer, die von einer früheren Version upgraden, finden alle Breaking Changes u
 - **Test-Rendering**: Validierung der FastReport-Dokumente vor der Produktionsfreigabe (Workflow 1/2)
 - **Mehrsprachigkeit**: Unbegrenzte Sprachen via Odoo Locale-Codes (de_DE, en_US, fr_FR, etc.) mit automatischer Erkennung installierter Sprachen aus `res.lang`
 - **Interaktive YAML-Auswahl**: Mit `--select` gezielt einzelne YAML-Dateien zur Verarbeitung auswählen
+- **Unbeaufsichtigter Betrieb**: Mit `--non-interactive` ohne Rückfragen, mit `--json` als maschinenlesbarer Ereignisstrom (NDJSON) für GUI-Oberflächen und CI-Skripte; eindeutige Exit-Codes je Ergebnis
 - **YAML-Sammlung**: Bei `ODOO_COLLECT_YAML=True` werden bestehende FastReports tabellarisch angezeigt und als YAML exportiert
 - **Mehrere Exportformate**: PDF, TXT, XML, PNG, JPG, TIFF, ODS, ODT, XLS, DOC
 
@@ -96,7 +97,18 @@ odoo-fr-mapper --init              # .env Template generieren
 odoo-fr-mapper --yaml_path=PFAD    # YAML-Verzeichnis angeben
 odoo-fr-mapper --env_path=PFAD     # .env Datei/Verzeichnis angeben
 odoo-fr-mapper --select            # Interaktive YAML-Auswahl
+
+# Ohne Rückfragen / maschinenlesbar (seit v1.1)
+odoo-fr-mapper --non-interactive   # Keine Bestätigungsabfrage (Kurzform: -y), Auswahl = alle
+odoo-fr-mapper --select-ids 1,3,5  # Auswahl ohne interaktive Tabelle ('all' erlaubt)
+odoo-fr-mapper --json              # NDJSON-Ereignisse auf stdout, schließt --non-interactive ein
+odoo-fr-mapper --check-connection  # Nur anmelden, Status melden, beenden
+odoo-fr-mapper --list-yaml-json    # YAML-Dateien als JSON auflisten (ohne Odoo-Verbindung)
 ```
+
+**Exit-Codes** (seit v1.1; zuvor endeten die meisten Fehlerpfade mit `0`): `0` Erfolg · `1` unerwarteter Fehler · `2` Konfigurations- oder Verbindungsfehler · `3` abgebrochen (Bestätigung verneint) · `4` Teilfehler (einzelne Berichte fehlgeschlagen).
+
+`--init` legt die `.env` nur für den eigenen Benutzer lesbar an (Dateirechte `0600`), weil sie das Passwort oder den API-Key aufnimmt.
 
 ### Konfiguration (.env)
 
@@ -221,6 +233,7 @@ Users upgrading from an earlier version will find all breaking changes and impor
 - **Test Rendering**: Validation of FastReport documents before production release (Workflow 1/2)
 - **Multi-language**: Unlimited languages via Odoo locale codes (de_DE, en_US, fr_FR, etc.) with automatic detection of installed languages from `res.lang`
 - **Interactive YAML Selection**: With `--select`, choose specific YAML files for mapping
+- **Unattended operation**: `--non-interactive` runs without prompts, `--json` emits a machine-readable event stream (NDJSON) for GUI front-ends and CI scripts; distinct exit codes per outcome
 - **YAML Collection**: With `ODOO_COLLECT_YAML=True`, existing FastReports are listed in a table and exported as YAML
 - **Multiple Export Formats**: PDF, TXT, XML, PNG, JPG, TIFF, ODS, ODT, XLS, DOC
 
@@ -277,7 +290,18 @@ odoo-fr-mapper --init              # Generate .env template
 odoo-fr-mapper --yaml_path=PATH    # Specify YAML directory
 odoo-fr-mapper --env_path=PATH     # Specify .env file/directory
 odoo-fr-mapper --select            # Interactive YAML selection
+
+# Without prompts / machine-readable (since v1.1)
+odoo-fr-mapper --non-interactive   # No confirmation prompt (short: -y), selection = all
+odoo-fr-mapper --select-ids 1,3,5  # Select without the interactive table ('all' allowed)
+odoo-fr-mapper --json              # NDJSON events on stdout, implies --non-interactive
+odoo-fr-mapper --check-connection  # Log in, report status, exit
+odoo-fr-mapper --list-yaml-json    # List YAML files as JSON (no Odoo connection)
 ```
+
+**Exit codes** (since v1.1; most error paths used to end with `0`): `0` success · `1` unexpected error · `2` configuration or connection error · `3` aborted (confirmation declined) · `4` partial failure (some reports failed).
+
+`--init` creates the `.env` readable by its owner only (file mode `0600`), because it will hold the password or API key.
 
 ### Configuration (.env)
 
@@ -407,8 +431,8 @@ YAML Config → Language Normalization → Report Objects → OdooConnection
 ```bash
 git clone https://github.com/equitania/odoo-fast-report-mapper.git
 cd odoo-fast-report-mapper
-uv venv && source .venv/bin/activate
-uv pip install -e ".[dev]"
+uv sync                      # creates .venv and installs the project plus the dev group
+source .venv/bin/activate
 ```
 
 ### Testing & Quality

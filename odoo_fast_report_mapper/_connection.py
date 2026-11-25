@@ -21,6 +21,7 @@ from typing import Any, Literal, cast
 import yaml
 from odoorpc_toolbox import RPCError
 
+from ._events import EventEmitter
 from ._exceptions import OdooConnectionError
 from ._lang_utils import build_name_search_domain, get_primary_lang, resolve_attachment_value
 from ._logging import get_logger
@@ -235,12 +236,19 @@ class OdooConnection:
                 return False, not_installed_modules
         return True, not_installed_modules
 
-    def map_reports(self, report_list: list[Any]) -> list[tuple[str, str]]:
+    def map_reports(self, report_list: list[Any], emit: EventEmitter | None = None) -> list[tuple[str, str]]:
         """
         Create/Write reports into the Odoo system with their fields and properties.
 
         Returns a list of (report_name, error_message) tuples for failed reports.
+
+        Args:
+            report_list: Report objects to map.
+            emit: Optional NDJSON event emitter. When provided (``--json`` mode) a
+                ``report`` event is emitted per report with its ok/failed status.
+                Disabled/omitted by default, so the human path is unchanged.
         """
+        emit = emit or EventEmitter(enabled=False)
         IR_MODEL = self.connection.env["ir.model"]
         IR_MODEL_FIELDS = self.connection.env["ir.model.fields"]
         IR_ACTIONS_REPORT = self.connection.env["ir.actions.report"]
@@ -252,21 +260,32 @@ class OdooConnection:
         installed_langs = self.get_installed_languages()
         installed_lang_codes = {lang["code"] for lang in installed_langs}
 
-        logger.info(f"→ Mapping {len(report_list)} reports to Odoo...")
+        total = len(report_list)
+        logger.info(f"→ Mapping {total} reports to Odoo...")
         for idx, report in enumerate(report_list, 1):
-            logger.info(f"  [{idx}/{len(report_list)}] {report.report_name}")
+            logger.info(f"  [{idx}/{total}] {report.report_name}")
             try:
                 report_object, ok = self._create_or_update_report(report, IR_ACTIONS_REPORT, installed_lang_codes)
                 if not ok:
                     failed_reports.append((report.report_name, "Dependencies not installed"))
+                    emit.emit(
+                        "report",
+                        index=idx,
+                        total=total,
+                        name=report.report_name,
+                        status="failed",
+                        error="Dependencies not installed",
+                    )
                     continue
 
                 self._set_report_translations(report, report_object, installed_lang_codes)
                 self._map_report_fields(report, report_object, IR_MODEL, IR_MODEL_FIELDS, models_fields, model_name_ids)
                 logger.info(f"  ✓ Completed: {report.report_name}")
+                emit.emit("report", index=idx, total=total, name=report.report_name, status="ok", error=None)
             except (RPCError, KeyError, AttributeError, ValueError, IndexError) as ex:
                 logger.error(f"  ✗ Failed: {report.report_name} — {ex}")
                 failed_reports.append((report.report_name, str(ex)))
+                emit.emit("report", index=idx, total=total, name=report.report_name, status="failed", error=str(ex))
                 continue
 
         self._write_field_mappings(models_fields, IR_MODEL)
@@ -586,12 +605,16 @@ class OdooConnection:
         """Backward-compatible wrapper for collect_report_entries."""
         self.collect_report_entries(output_path)
 
-    def collect_report_entries(self, output_path: str, report_ids: list[int] | None = None) -> None:
+    def collect_report_entries(
+        self, output_path: str, report_ids: list[int] | None = None, show_progress: bool = True
+    ) -> None:
         """Collect FastReport entries from Odoo and write them as YAML files.
 
         Args:
             output_path: Directory path to write YAML files to.
             report_ids: Optional list of report IDs to filter. If None, collects all.
+            show_progress: Show the tqdm progress bar. Set False in ``--json`` mode so
+                carriage-return progress redraws do not corrupt the NDJSON stream on stdout.
         """
         company_ids = (
             self.connection.env.user.company_ids.ids
@@ -629,7 +652,10 @@ class OdooConnection:
             logger.info(f"Collecting fields for company: {company_name}")
 
             for field_id in progress_bar(
-                all_report_field_ids, desc=f"Collecting fields ({company_name})", unit="field"
+                all_report_field_ids,
+                desc=f"Collecting fields ({company_name})",
+                unit="field",
+                disable=not show_progress,
             ):
                 # Get object
                 field_object = IR_MODEL_FIELDS.browse(field_id)
@@ -672,6 +698,10 @@ class OdooConnection:
                         report_company_id,
                         modules,
                     )
+        self._write_collected_reports(output_path, data_dictionary)
+
+    def _write_collected_reports(self, output_path: str, data_dictionary: dict[Any, Any]) -> None:
+        """Write one timestamped YAML file per collected report into ``output_path``."""
         for report_action_id, fields in data_dictionary.items():
             # Create report object
             eq_report_object = self.create_eq_report_object(report_action_id, fields)
@@ -864,18 +894,28 @@ class OdooConnection:
         """Return ``True`` if the given value is a ``dict``."""
         return bool(isinstance(object_to_be_checked, dict))
 
-    def test_fast_report_rendering(self, report_list: list[Any]) -> None:
+    def test_fast_report_rendering(
+        self, report_list: list[Any], emit: EventEmitter | None = None
+    ) -> list[tuple[str, str]]:
         """
         Test FastReport rendering in the Odoo system.
 
         :param: report_list: List of report objects
+        :param: emit: Optional NDJSON event emitter (``--json`` mode). Emits a
+            ``report`` event per report with status ok/failed/skipped. Disabled by
+            default, so the human path is unchanged.
+        :return: List of (report_name, error_message) tuples for reports that failed
+            to render. Reports skipped for lack of demo data are not counted as failures.
         IMPORTANT: The FastReport API URL, connection and base report setup must be done before testing.
         """
 
+        emit = emit or EventEmitter(enabled=False)
+        failed_reports: list[tuple[str, str]] = []
+        total = len(report_list)
         # Logging is now centrally configured via _logging.py
         original_company_yaml_user = self.connection.env.user.company_id
         try:
-            for report in report_list:
+            for idx, report in enumerate(report_list, 1):
                 if report.company_id:
                     self.connection.env.user.company_id = report.company_id[0]
                     IR_ACTIONS_REPORT = self.connection.env["ir.actions.report"]
@@ -899,11 +939,29 @@ class OdooConnection:
                 # Get report action record
                 if not report_id:
                     logger.warning(f"Report {report.report_name} not created or is not type FastReport")
+                    failed_reports.append((report.report_name, "Not created or not type FastReport"))
+                    emit.emit(
+                        "report",
+                        index=idx,
+                        total=total,
+                        name=report.report_name,
+                        status="failed",
+                        error="Not created or not type FastReport",
+                    )
                     continue
                 report_object: Any = IR_ACTIONS_REPORT.browse(report_id)  # Any: odoorpc proxy — browse returns Model
                 # Check if the report has been created and is type Fast Report
                 if report_object.report_type != "fast_report":
                     logger.warning(f"Report {report.report_name} not created or is not type FastReport")
+                    failed_reports.append((report.report_name, "Not created or not type FastReport"))
+                    emit.emit(
+                        "report",
+                        index=idx,
+                        total=total,
+                        name=report.report_name,
+                        status="failed",
+                        error="Not created or not type FastReport",
+                    )
                     continue
 
                 logger.info(f"Testing report rendering: {report.report_name}")
@@ -927,14 +985,26 @@ class OdooConnection:
                             create_attachment=False,
                         )
                     logger.info(f"Report rendering successful: {report.report_name}")
+                    emit.emit("report", index=idx, total=total, name=report.report_name, status="ok", error=None)
                 except FileNotFoundError:
                     logger.warning(f"No demo data to test report: {report.report_name}")
+                    emit.emit(
+                        "report",
+                        index=idx,
+                        total=total,
+                        name=report.report_name,
+                        status="skipped",
+                        error="No demo data to test report",
+                    )
                 except RPCError as ex:
                     logger.error(f"Report {report.report_name} not rendering correctly")
                     logger.error("Exception occurred during rendering")
                     logger.exception(ex)
+                    failed_reports.append((report.report_name, str(ex)))
+                    emit.emit("report", index=idx, total=total, name=report.report_name, status="failed", error=str(ex))
         finally:
             self.connection.env.user.company_id = original_company_yaml_user
+        return failed_reports
 
     def disable_qweb_reports(self) -> None:
         """Remove the print-menu actions of all QWeb (pdf/html/text) reports.

@@ -3,6 +3,8 @@
 
 """Comprehensive tests for OdooConnection in odoo_fast_report_mapper/_connection.py."""
 
+import io
+import json
 import urllib.error
 from unittest.mock import MagicMock, patch
 
@@ -11,6 +13,7 @@ import yaml
 from odoorpc_toolbox import RPCError
 
 from odoo_fast_report_mapper._connection import OdooConnection
+from odoo_fast_report_mapper._events import EventEmitter
 from odoo_fast_report_mapper._report import Report
 from odoo_fast_report_mapper._utils import create_report_object_from_yaml_object
 
@@ -707,6 +710,61 @@ class TestMapReports:
 
         mocks["ir.actions.report"].create.assert_not_called()
         mocks["report_obj"].write.assert_not_called()
+
+    def test_map_reports_emits_ok_report_event(self):
+        """With an enabled emitter, a successful report yields a report event status=ok."""
+        conn = _make_connection()
+        _make_map_reports_env(conn, report_search_return=[42])
+        report = _make_simple_report()
+        stream = io.StringIO()
+
+        conn.map_reports([report], emit=EventEmitter(enabled=True, stream=stream))
+
+        events = [json.loads(line) for line in stream.getvalue().splitlines()]
+        report_events = [e for e in events if e["event"] == "report"]
+        assert len(report_events) == 1
+        assert report_events[0]["status"] == "ok"
+        assert report_events[0]["name"] == "eq_fr_test"
+        assert report_events[0]["index"] == 1
+        assert report_events[0]["total"] == 1
+
+    def test_map_reports_emits_failed_report_event_when_dependency_missing(self):
+        """A dependency-missing report yields a report event status=failed."""
+        conn = _make_connection()
+        mock_ir_module = MagicMock()
+        mock_ir_module.search.return_value = []
+        mocks = _make_map_reports_env(conn, report_search_return=[])
+        _setup_env(
+            conn,
+            {
+                "ir.actions.report": mocks["ir.actions.report"],
+                "ir.model": mocks["ir.model"],
+                "ir.model.fields": mocks["ir.model.fields"],
+                "ir.module.module": mock_ir_module,
+            },
+        )
+        report = _make_simple_report(dependencies=["sale", "nonexistent_module"])
+        stream = io.StringIO()
+
+        conn.map_reports([report], emit=EventEmitter(enabled=True, stream=stream))
+
+        events = [json.loads(line) for line in stream.getvalue().splitlines()]
+        report_events = [e for e in events if e["event"] == "report"]
+        assert len(report_events) == 1
+        assert report_events[0]["status"] == "failed"
+        assert report_events[0]["error"] == "Dependencies not installed"
+
+    def test_map_reports_disabled_emitter_writes_nothing(self):
+        """The default (no emit) path must not write any events."""
+        conn = _make_connection()
+        _make_map_reports_env(conn, report_search_return=[42])
+        report = _make_simple_report()
+        stream = io.StringIO()
+
+        # Explicitly pass a disabled emitter bound to our stream.
+        conn.map_reports([report], emit=EventEmitter(enabled=False, stream=stream))
+
+        assert stream.getvalue() == ""
 
     def test_map_reports_sets_translations_for_installed_langs(self):
         """with_context().write() must be called for each installed language in entry_name."""

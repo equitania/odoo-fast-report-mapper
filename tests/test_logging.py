@@ -4,6 +4,7 @@
 """Tests for odoo_fast_report_mapper/_logging.py - Logging configuration."""
 
 import logging
+import os
 
 import pytest
 
@@ -113,6 +114,41 @@ class TestSetupLogging:
         """setup_logging must not add console handler when disabled."""
         logger = setup_logging(log_to_file=False, log_to_console=False)
         assert len(logger.handlers) == 0
+
+
+class TestDisableConsoleLogging:
+    """Tests for disable_console_logging() — used by the CLI --json mode."""
+
+    def _console_handlers(self, logger):
+        return [
+            h
+            for h in logger.handlers
+            if isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler)
+        ]
+
+    def test_removes_console_handlers_from_all_module_loggers(self):
+        """Every managed logger (not just the last created) must lose its stdout handler."""
+        manager = LoggerManager()
+        # Simulate the per-module loggers the package creates on import.
+        log_a = manager.setup_logger("odoo_fast_report_mapper._utils", log_to_file=True, log_to_console=True)
+        log_b = manager.setup_logger("odoo_fast_report_mapper._connection", log_to_file=True, log_to_console=True)
+        assert self._console_handlers(log_a)
+        assert self._console_handlers(log_b)
+
+        manager.disable_console_logging()
+
+        assert self._console_handlers(log_a) == []
+        assert self._console_handlers(log_b) == []
+
+    def test_keeps_file_handlers(self):
+        """The rotating file handler must survive so file logging still works."""
+        manager = LoggerManager()
+        log = manager.setup_logger("odoo_fast_report_mapper._utils", log_to_file=True, log_to_console=True)
+
+        manager.disable_console_logging()
+
+        file_handlers = [h for h in log.handlers if isinstance(h, logging.FileHandler)]
+        assert file_handlers
 
 
 # ---------------------------------------------------------------------------
@@ -279,3 +315,49 @@ class TestConvenienceFunctions:
         logger = get_logger("test_quiet")
         enable_quiet_logging()
         assert logger.level == logging.WARNING
+
+
+# ---------------------------------------------------------------------------
+# Log file permissions
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+class TestLogFilePermissions:
+    """Logs carry server, database and user names, so they stay owner-only."""
+
+    @pytest.fixture
+    def file_logger(self, tmp_path, monkeypatch):
+        manager = LoggerManager()
+        log_dir = tmp_path / "logs"
+        monkeypatch.setattr(manager, "_log_dir", log_dir)
+        old_umask = os.umask(0o022)
+        try:
+            logger = manager.setup_logger("perm_test", log_to_console=False)
+        finally:
+            os.umask(old_umask)
+        yield logger, log_dir
+        for handler in list(logger.handlers):
+            handler.close()
+
+    def test_log_dir_is_owner_only(self, file_logger):
+        _logger, log_dir = file_logger
+        assert log_dir.stat().st_mode & 0o777 == 0o700
+
+    def test_log_file_is_owner_only(self, file_logger):
+        logger, log_dir = file_logger
+        logger.info("hello")
+        assert (log_dir / "perm_test.log").stat().st_mode & 0o777 == 0o600
+
+    def test_existing_log_dir_is_tightened(self, tmp_path, monkeypatch):
+        """A directory created by an older release (0755) is tightened on startup."""
+        manager = LoggerManager()
+        log_dir = tmp_path / "logs"
+        log_dir.mkdir(mode=0o755)
+        monkeypatch.setattr(manager, "_log_dir", log_dir)
+        logger = manager.setup_logger("perm_test_existing", log_to_console=False)
+        try:
+            assert log_dir.stat().st_mode & 0o777 == 0o700
+        finally:
+            for handler in list(logger.handlers):
+                handler.close()

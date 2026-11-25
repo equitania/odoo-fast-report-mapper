@@ -70,6 +70,25 @@ class TestGenerateEnvTemplate:
         assert result == expected
         assert os.path.exists(expected)
 
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+    def test_env_file_is_owner_only(self, tmp_path):
+        """The .env will hold credentials, so it must not be group/world readable."""
+        old_umask = os.umask(0o022)
+        try:
+            env_path = generate_env_template(target_dir=str(tmp_path))
+        finally:
+            os.umask(old_umask)
+        assert os.stat(env_path).st_mode & 0o777 == 0o600
+
+    @pytest.mark.skipif(os.name == "nt", reason="symlinks need privileges on Windows")
+    def test_does_not_write_through_dangling_symlink(self, tmp_path):
+        """A dangling .env symlink must be refused, not followed to its target."""
+        target = tmp_path / "elsewhere.txt"
+        (tmp_path / ".env").symlink_to(target)
+        with pytest.raises(FileExistsError, match=".env file already exists"):
+            generate_env_template(target_dir=str(tmp_path))
+        assert not target.exists()
+
 
 # ---------------------------------------------------------------------------
 # create_report_object_from_yaml_object

@@ -1,10 +1,13 @@
 # odoo-fast-report-mapper | python/uv
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-▸ Setup:    uv venv && venv+ && uv pip install -e ".[dev]"
+▸ Setup:    uv sync && venv+
 ▸ Run:      odoo-fr-mapper --yaml_path=./yaml_examples/reports_yaml
 ▸ Select:   odoo-fr-mapper --yaml_path=./yaml --select
+▸ Script:   odoo-fr-mapper --yaml_path=./yaml --json   (NDJSON, no prompts; -y = no prompts only)
+▸ Check:    odoo-fr-mapper --yaml_path=./yaml --check-connection
 ▸ Test:     python -m pytest tests/ -v
 ▸ Lint:     uv run ruff check . && uv run ruff format --check .
+▸ Audit:    uv run pip-audit
 ▸ Build:    uv build
 ▸ Install:  uv tool install odoo-fast-report-mapper-equitania
 ▸ Upgrade:  uv tool upgrade odoo-fast-report-mapper-equitania

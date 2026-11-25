@@ -59,7 +59,7 @@ A Python CLI tool (PyPI package) that maps YAML report definitions to Odoo `ir.a
 
 ## Context
 
-**Technical environment:** Python 3.12+ PyPI CLI tool. Two entry points (`odoo-fast-report-mapper`, `odoo-fr-mapper`). Build via hatchling + `pyproject.toml`. Dependencies: odoorpc-toolbox ≥ 0.7.0 (internalized OdooRPC), Click ≥ 8.1.3, PyYAML ≥ 6.0.1, tqdm ≥ 4.65.0, python-dotenv ≥ 1.0.0. CI on Python 3.12 + 3.13 via GitHub Actions.
+**Technical environment:** Python 3.10+ PyPI CLI tool. Two entry points (`odoo-fast-report-mapper`, `odoo-fr-mapper`). Build via setuptools + `pyproject.toml`. Dependencies: odoorpc-toolbox ≥ 0.7.0 (internalized OdooRPC), Click ≥ 8.1.3, PyYAML ≥ 6.0.1, tqdm ≥ 4.65.0, python-dotenv ≥ 1.0.0. CI on Python 3.12 + 3.13 via GitHub Actions.
 
 **Codebase state (v0.9.7.3, May 2026):**
 - Two packages: `odoo_report_helper/` (base) + `odoo_fast_report_mapper/` (extension). Inheritance: `OdooConnection` → `EqOdooConnection`.

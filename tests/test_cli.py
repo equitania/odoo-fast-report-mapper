@@ -3,6 +3,7 @@
 
 """Comprehensive pytest tests for the CLI module odoo_fast_report_mapper._cli."""
 
+import json
 import os
 from unittest.mock import MagicMock, patch
 
@@ -54,31 +55,31 @@ class TestVersionOption:
 class TestInitFlag:
     """Tests for the --init CLI flag."""
 
-    def test_init_flag_creates_env_template(self, cli_runner, tmp_path):
+    def test_init_flag_creates_env_template(self, cli_runner, tmp_path, monkeypatch):
         """--init should generate a .env template in the current directory."""
-        with cli_runner.isolated_filesystem(temp_dir=tmp_path):
-            result = cli_runner.invoke(start_odoo_fast_report_mapper, ["--init"])
-            assert result.exit_code == 0
-            assert "Created .env template at:" in result.output
-            assert "Edit the file with your Odoo connection details" in result.output
-            assert os.path.exists(".env")
+        monkeypatch.chdir(tmp_path)
+        result = cli_runner.invoke(start_odoo_fast_report_mapper, ["--init"])
+        assert result.exit_code == 0
+        assert "Created .env template at:" in result.output
+        assert "Edit the file with your Odoo connection details" in result.output
+        assert os.path.exists(".env")
 
-    def test_init_flag_existing_file_shows_warning(self, cli_runner, tmp_path):
+    def test_init_flag_existing_file_shows_warning(self, cli_runner, tmp_path, monkeypatch):
         """--init should show a warning if .env already exists."""
-        with cli_runner.isolated_filesystem(temp_dir=tmp_path):
-            with open(".env", "w") as f:
-                f.write("EXISTING=true\n")
-            result = cli_runner.invoke(start_odoo_fast_report_mapper, ["--init"])
-            assert result.exit_code == 0
-            assert "Warning:" in result.output
-            assert ".env file already exists" in result.output
+        monkeypatch.chdir(tmp_path)
+        with open(".env", "w") as f:
+            f.write("EXISTING=true\n")
+        result = cli_runner.invoke(start_odoo_fast_report_mapper, ["--init"])
+        assert result.exit_code == 0
+        assert "Warning:" in result.output
+        assert ".env file already exists" in result.output
 
-    def test_init_flag_does_not_prompt_for_yaml_path(self, cli_runner, tmp_path):
+    def test_init_flag_does_not_prompt_for_yaml_path(self, cli_runner, tmp_path, monkeypatch):
         """--init is eager and should exit before prompting for yaml_path."""
-        with cli_runner.isolated_filesystem(temp_dir=tmp_path):
-            result = cli_runner.invoke(start_odoo_fast_report_mapper, ["--init"])
-            assert result.exit_code == 0
-            assert "Please enter the path to your YAML reports folder" not in result.output
+        monkeypatch.chdir(tmp_path)
+        result = cli_runner.invoke(start_odoo_fast_report_mapper, ["--init"])
+        assert result.exit_code == 0
+        assert "Please enter the path to your YAML reports folder" not in result.output
 
 
 class TestPrintBanner:
@@ -191,7 +192,7 @@ class TestEnvError:
             ["--yaml_path", "/tmp/fake_yaml"],
         )
 
-        assert result.exit_code == 0
+        assert result.exit_code == 2
         assert "Failed to load connection configuration" in result.output
         assert "missing one or more required entries" in result.output
         assert "ODOO_URL, ODOO_PORT" in result.output
@@ -207,7 +208,7 @@ class TestEnvError:
             ["--yaml_path", "/tmp/fake_yaml"],
         )
 
-        assert result.exit_code == 0
+        assert result.exit_code == 2
         assert "Failed to load connection configuration" in result.output
         assert "odoo-fr-mapper --init" in result.output
 
@@ -221,7 +222,7 @@ class TestEnvError:
             ["--yaml_path", "/tmp/fake_yaml", "--env_path", "/custom/path/.env"],
         )
 
-        assert result.exit_code == 0
+        assert result.exit_code == 2
         assert "Failed to load connection configuration" in result.output
         assert "/custom/path/.env" in result.output
 
@@ -610,7 +611,7 @@ class TestConnectionConfirmation:
             input="n\n",
         )
 
-        assert result.exit_code == 0
+        assert result.exit_code == 3
         assert "Aborted" in result.output
         mock_connection.login.assert_not_called()
         mock_connection.map_reports.assert_not_called()
@@ -658,7 +659,7 @@ class TestFailedReportsSummary:
             input="y\n",
         )
 
-        assert result.exit_code == 0
+        assert result.exit_code == 4
         assert "1 of 1 report(s) failed" in result.output
         assert "eq_fr_core_account_move" in result.output
         assert "--select" in result.output
@@ -682,3 +683,194 @@ class TestFailedReportsSummary:
         assert result.exit_code == 0
         assert "report(s) failed" not in result.output
         assert "All operations completed successfully" in result.output
+
+
+def _configure_json_connection(conn, workflow=0):
+    """Configure a mock connection so --json event serialization stays JSON-clean."""
+    conn.collect_yaml = False
+    conn.disable_qweb = False
+    conn.workflow = workflow
+    conn.version = "18"
+    conn.auth_method = "password"
+    conn.map_reports.return_value = []
+    conn.test_fast_report_rendering.return_value = []
+    return conn
+
+
+def _parse_ndjson(output):
+    """Parse CLI stdout into a list of event dicts, ignoring any non-JSON lines."""
+    events = []
+    for raw in output.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            events.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return events
+
+
+class TestNonInteractive:
+    """Tests for --non-interactive / -y (skip the confirmation prompt)."""
+
+    @patch("odoo_fast_report_mapper._cli._utils")
+    def test_non_interactive_skips_confirm(self, mock_utils, cli_runner, mock_connection):
+        """With -y the CLI proceeds to login without any stdin input."""
+        mock_connection.workflow = 0
+        mock_connection.collect_yaml = False
+        mock_connection.disable_qweb = False
+        mock_utils.create_connection_from_env.return_value = (mock_connection, "/fake/.env")
+        mock_utils.collect_all_reports.return_value = [MagicMock()]
+
+        result = cli_runner.invoke(
+            start_odoo_fast_report_mapper,
+            ["--yaml_path", "/tmp/fake_yaml", "-y"],
+        )
+
+        assert result.exit_code == 0
+        assert "Proceed?" not in result.output
+        mock_connection.login.assert_called_once()
+
+
+class TestSelectIds:
+    """Tests for --select-ids (non-interactive report selection)."""
+
+    @patch("odoo_fast_report_mapper._cli._utils")
+    def test_select_ids_picks_specific_without_prompt(self, mock_utils, cli_runner, mock_connection):
+        """--select --select-ids=1 selects the first YAML without an interactive prompt."""
+        mock_connection.collect_yaml = False
+        mock_connection.workflow = 0
+        mock_connection.disable_qweb = False
+        yaml1 = {"report_name": "eq_fr_sale"}
+        yaml2 = {"report_name": "eq_fr_invoice"}
+        mock_utils.create_connection_from_env.return_value = (mock_connection, "/fake/.env")
+        mock_utils.list_yaml_reports.return_value = [
+            {"filename": "sale.yaml", "report_name": "eq_fr_sale", "model": "sale.order", "yaml_object": yaml1},
+            {"filename": "inv.yaml", "report_name": "eq_fr_invoice", "model": "account.move", "yaml_object": yaml2},
+        ]
+
+        result = cli_runner.invoke(
+            start_odoo_fast_report_mapper,
+            ["--yaml_path", "/tmp/fake_yaml", "--select", "--select-ids", "1", "-y"],
+        )
+
+        assert result.exit_code == 0
+        mock_utils.build_reports_from_yaml_objects.assert_called_once_with([yaml1])
+
+
+class TestListYamlJson:
+    """Tests for --list-yaml-json (offline metadata dump)."""
+
+    @patch("odoo_fast_report_mapper._cli._utils")
+    def test_list_yaml_json_outputs_array_without_connection(self, mock_utils, cli_runner):
+        """--list-yaml-json prints a JSON array and never opens a connection."""
+        mock_utils.list_yaml_reports.return_value = [
+            {
+                "filename": "sale.yaml",
+                "report_name": "eq_fr_sale",
+                "model": "sale.order",
+                "yaml_object": {"x": 1},
+            },
+        ]
+
+        result = cli_runner.invoke(
+            start_odoo_fast_report_mapper,
+            ["--yaml_path", "/tmp/fake_yaml", "--list-yaml-json"],
+        )
+
+        assert result.exit_code == 0
+        data = json.loads(result.output.strip())
+        assert data == [{"filename": "sale.yaml", "report_name": "eq_fr_sale", "model": "sale.order"}]
+        mock_utils.create_connection_from_env.assert_not_called()
+
+
+class TestCheckConnection:
+    """Tests for --check-connection (login then exit)."""
+
+    @patch("odoo_fast_report_mapper._cli._utils")
+    def test_check_connection_json_emits_connection_and_done(self, mock_utils, cli_runner, mock_connection):
+        """--check-connection --json logs in, emits connection+done, and maps nothing."""
+        _configure_json_connection(mock_connection)
+        mock_utils.create_connection_from_env.return_value = (mock_connection, "/fake/.env")
+
+        result = cli_runner.invoke(
+            start_odoo_fast_report_mapper,
+            ["--yaml_path", "/tmp/fake_yaml", "--check-connection", "--json"],
+        )
+
+        assert result.exit_code == 0
+        events = _parse_ndjson(result.output)
+        kinds = [e["event"] for e in events]
+        assert "connection" in kinds
+        assert kinds[-1] == "done"
+        assert events[-1]["status"] == "success"
+        mock_connection.login.assert_called_once()
+        mock_connection.map_reports.assert_not_called()
+
+
+class TestJsonOutput:
+    """Tests for the --json NDJSON event stream."""
+
+    @patch("odoo_fast_report_mapper._cli._utils")
+    def test_json_success_event_sequence(self, mock_utils, cli_runner, mock_connection):
+        """A successful mapping run emits connection, start, summary and done(success)."""
+        _configure_json_connection(mock_connection)
+        mock_utils.create_connection_from_env.return_value = (mock_connection, "/fake/.env")
+        mock_utils.collect_all_reports.return_value = [MagicMock(), MagicMock()]
+
+        result = cli_runner.invoke(
+            start_odoo_fast_report_mapper,
+            ["--yaml_path", "/tmp/fake_yaml", "--json"],
+        )
+
+        assert result.exit_code == 0
+        # No human banner/box may leak onto the NDJSON stream.
+        assert "Connection Summary" not in result.output
+        assert "⚡" not in result.output
+        events = _parse_ndjson(result.output)
+        by_event = {e["event"]: e for e in events}
+        assert by_event["connection"]["status"] == "ok"
+        assert by_event["connection"]["version"] == "18"
+        assert by_event["start"]["total"] == 2
+        assert by_event["summary"]["total"] == 2
+        assert by_event["summary"]["failed"] == 0
+        assert by_event["done"]["status"] == "success"
+
+    @patch("odoo_fast_report_mapper._cli._utils")
+    def test_json_partial_failure_exit_code_and_summary(self, mock_utils, cli_runner, mock_connection):
+        """When map_reports reports failures, done=partial_failure and exit code 4."""
+        _configure_json_connection(mock_connection)
+        mock_connection.map_reports.return_value = [("eq_fr_invoice", "Dependencies not installed")]
+        mock_utils.create_connection_from_env.return_value = (mock_connection, "/fake/.env")
+        mock_utils.collect_all_reports.return_value = [MagicMock()]
+
+        result = cli_runner.invoke(
+            start_odoo_fast_report_mapper,
+            ["--yaml_path", "/tmp/fake_yaml", "--json"],
+        )
+
+        assert result.exit_code == 4
+        events = _parse_ndjson(result.output)
+        by_event = {e["event"]: e for e in events}
+        assert by_event["summary"]["failed"] == 1
+        assert by_event["summary"]["failures"] == [{"name": "eq_fr_invoice", "error": "Dependencies not installed"}]
+        assert by_event["done"]["status"] == "partial_failure"
+
+    @patch("odoo_fast_report_mapper._cli._utils")
+    def test_json_config_error_emits_error_and_exit_2(self, mock_utils, cli_runner):
+        """A config error in --json mode emits connection(error)+done(config_error), exit 2."""
+        mock_utils.create_connection_from_env.side_effect = ValueError(
+            "Missing required environment variables in /tmp/.env: ODOO_URL"
+        )
+
+        result = cli_runner.invoke(
+            start_odoo_fast_report_mapper,
+            ["--yaml_path", "/tmp/fake_yaml", "--json"],
+        )
+
+        assert result.exit_code == 2
+        events = _parse_ndjson(result.output)
+        assert events[0]["event"] == "connection"
+        assert events[0]["status"] == "error"
+        assert events[-1] == {"event": "done", "status": "config_error"}
