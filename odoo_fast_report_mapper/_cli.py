@@ -131,13 +131,34 @@ def _echo_config_error_help(error_msg: str, env_path: str | None) -> None:
     click.echo()
 
 
+TLS_INSPECTION_HINT = (
+    "The server certificate could not be verified. If the server itself has a valid certificate, "
+    "TLS inspection by a firewall, proxy or antivirus on this network is the usual cause: it presents "
+    "its own certificate instead. Ask the network admin for an exception for the Odoo host, or add the "
+    "inspecting CA certificate to the system trust store. Do not disable certificate verification."
+)
+
+
+def _connection_hint(message: str) -> str | None:
+    """Return actionable guidance for well-known connection failures, if any."""
+    if "CERTIFICATE_VERIFY_FAILED" in message:
+        return TLS_INSPECTION_HINT
+    return None
+
+
 def _exit_connection_failed(ctx: click.Context, emitter: EventEmitter, message: str, exit_key: str) -> NoReturn:
-    """Report a failed version gate or login on the active channel and exit with ``exit_key``."""
+    """Report a failed connection setup, version gate or login on the active channel and exit with ``exit_key``."""
+    hint = _connection_hint(message)
     logger.error(message)
-    emitter.emit("connection", status="error", error=message)
+    if hint:
+        emitter.emit("connection", status="error", error=message, hint=hint)
+    else:
+        emitter.emit("connection", status="error", error=message)
     emitter.emit("done", status=exit_key)
     if not emitter.enabled:
         click.echo(f"\n  ✗ {message}\n")
+        if hint:
+            click.echo(f"  Hint: {hint}\n")
     ctx.exit(EXIT_CODES[exit_key])
 
 
@@ -471,6 +492,10 @@ def start_odoo_fast_report_mapper(
         if not json_output:
             _echo_config_error_help(error_msg, env_path)
         ctx.exit(EXIT_CODES["config_error"])
+    except OdooConnectionError as e:
+        # The server could not be reached at all (TLS, DNS, refused) — the configuration
+        # loaded fine, so skip the .env guidance and report it as a connection error.
+        _exit_connection_failed(ctx, emitter, str(e), "config_error")
 
     if not json_output:
         _echo_connection_summary(connection, env_file_used)

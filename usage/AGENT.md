@@ -9,7 +9,7 @@
 
 - **Invoke:** `odoo-fr-mapper [OPTIONS]` (alias: `odoo-fast-report-mapper`)
 - **Install:** `uv pip install -e .` (from repo) · or `uv pip install odoo-fast-report-mapper-equitania`
-- **Version:** 1.1.0 · Python `>=3.10`
+- **Version:** 1.1.1 · Python `>=3.10`
 - **Framework:** Click · **Human docs:** `README.md`, `MIGRATION.md`, `yaml_examples/`
 
 ## Capabilities at a glance
@@ -106,7 +106,7 @@ Read `done.status` (or the exit code) to branch on the outcome; stream `report` 
 - **`.env` is mandatory for any connection.** Without `--env_path`, it looks for `.env` in the CWD. If absent there, it auto-discovers upward through parent directories — the loaded path is logged as a warning, so check which `.env` was actually used before trusting the target (risk of hitting a parent project's prod credentials).
 - **File permissions:** `--init` creates `.env` owner-only (`0600`) and refuses to overwrite an existing `.env` (or a symlink of that name). Log files live in `~/.odoo-fast-report-mapper/logs` (`0700`, files `0600`); they hold server, database and user names but no credentials.
 - **Auth:** set exactly one of `ODOO_PASSWORD` / `ODOO_API_KEY`. If both are set, `ODOO_API_KEY` wins (with a warning). API-key auth is rejected pre-login on Odoo < 14.
-- **Transport:** an `https`/`jsonrpc+ssl` URL verifies SSL (Python default context). Plain HTTP triggers an explicit warning.
+- **Transport:** an `https`/`jsonrpc+ssl` URL verifies SSL (Python default context). Plain HTTP triggers an explicit warning. A `CERTIFICATE_VERIFY_FAILED` error against a server with a valid public certificate almost always means TLS inspection (firewall, proxy, antivirus) on the client's network — fix the trust store or get an exception; never disable verification.
 - **Interactive prompts:** by default the connection confirmation, `--select`, and collect-mode (`ODOO_COLLECT_YAML=True`) block on stdin. For unattended/GUI runs pass `--non-interactive` (or `--json`, which implies it) and `--select-ids` where a selection is needed — then the tool never touches stdin.
 - **`ODOO_DISABLE_QWEB`** defaults to `True` — mapping disables the corresponding QWeb reports. Set `False` to keep them.
 - **Credentials in YAML are deprecated.** Put connection secrets in `.env`, never in the report YAML files.
@@ -123,6 +123,8 @@ Read `done.status` (or the exit code) to branch on the outcome; stream `report` 
 ```
 
 `done.status` mirrors the exit code: `success`→0, `error`→1, `config_error`→2, `aborted`→3, `partial_failure`→4. `report.status` is `ok` / `failed` / `skipped` (skipped = no demo data to render). `--json` implies `--non-interactive` and silences console logs + the tqdm bar, so stdout is pure NDJSON (file logging under `~/.odoo-fast-report-mapper/logs/` is unaffected).
+
+A failed connection (unreachable server, certificate error, rejected login) is reported as `{"event":"connection","status":"error","error":"..."}` followed by `done`; certificate errors add a `"hint"` string with guidance for the user.
 
 `--list-yaml-json` and `--check-connection` are the lightweight, connection-scoped companions a GUI uses to populate a report picker and back a "Test connection" button.
 

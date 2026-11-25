@@ -472,6 +472,7 @@ Version is managed centrally in `odoo_fast_report_mapper/__version__.py` and aut
 | `Module 'xyz' not installed` | Install required Odoo modules (esp. `eq_fr_core`) |
 | `Model 'xyz' not found` | Target model doesn't exist in Odoo |
 | `Invalid ODOO_WORKFLOW value` | Must be 0, 1, or 2 |
+| `CERTIFICATE_VERIFY_FAILED` although the server certificate is valid | A firewall, proxy or antivirus on your network inspects TLS and presents its own certificate. Ask the network admin for an exception for the Odoo host, or add the inspecting CA to the system trust store. Do not disable verification. |
 | Legacy lang keys (ger/eng) | Auto-normalized to de_DE/en_US; prefer locale codes |
 
 ---

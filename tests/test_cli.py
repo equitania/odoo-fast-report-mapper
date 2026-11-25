@@ -15,6 +15,7 @@ from odoo_fast_report_mapper._cli import (
     print_banner,
     start_odoo_fast_report_mapper,
 )
+from odoo_fast_report_mapper._exceptions import OdooConnectionError
 
 
 @pytest.fixture
@@ -873,4 +874,55 @@ class TestJsonOutput:
         events = _parse_ndjson(result.output)
         assert events[0]["event"] == "connection"
         assert events[0]["status"] == "error"
+        assert events[-1] == {"event": "done", "status": "config_error"}
+
+
+# ---------------------------------------------------------------------------
+# Connection setup failure (before login): no traceback, exit 2
+# ---------------------------------------------------------------------------
+
+_CERT_ERROR = (
+    "ERROR: Please check your parameters and your connection <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] "
+    "certificate verify failed: unable to get local issuer certificate (_ssl.c:1000)>"
+)
+
+
+class TestConnectionSetupError:
+    """The server cannot be reached at all (TLS, DNS, refused) while building the connection."""
+
+    @patch("odoo_fast_report_mapper._cli._utils")
+    def test_human_mode_shows_message_and_exits_2(self, mock_utils, cli_runner):
+        mock_utils.create_connection_from_env.side_effect = OdooConnectionError(
+            "ERROR: Please check your parameters and your connection <urlopen error [Errno 111] Connection refused>"
+        )
+
+        result = cli_runner.invoke(start_odoo_fast_report_mapper, ["--yaml_path", "/tmp/fake_yaml"])
+
+        assert result.exit_code == 2
+        assert result.exception is None or isinstance(result.exception, SystemExit)
+        assert "Connection refused" in result.output
+        assert "TLS inspection" not in result.output
+
+    @patch("odoo_fast_report_mapper._cli._utils")
+    def test_certificate_error_adds_tls_inspection_hint(self, mock_utils, cli_runner):
+        mock_utils.create_connection_from_env.side_effect = OdooConnectionError(_CERT_ERROR)
+
+        result = cli_runner.invoke(start_odoo_fast_report_mapper, ["--yaml_path", "/tmp/fake_yaml"])
+
+        assert result.exit_code == 2
+        assert "CERTIFICATE_VERIFY_FAILED" in result.output
+        assert "TLS inspection" in result.output
+
+    @patch("odoo_fast_report_mapper._cli._utils")
+    def test_json_mode_emits_connection_error_with_hint(self, mock_utils, cli_runner):
+        mock_utils.create_connection_from_env.side_effect = OdooConnectionError(_CERT_ERROR)
+
+        result = cli_runner.invoke(start_odoo_fast_report_mapper, ["--yaml_path", "/tmp/fake_yaml", "--json"])
+
+        assert result.exit_code == 2
+        events = _parse_ndjson(result.output)
+        assert events[0]["event"] == "connection"
+        assert events[0]["status"] == "error"
+        assert "CERTIFICATE_VERIFY_FAILED" in events[0]["error"]
+        assert "TLS inspection" in events[0]["hint"]
         assert events[-1] == {"event": "done", "status": "config_error"}

@@ -1,5 +1,14 @@
 # Release Notes
 
+## Version 1.1.1 (25.11.2026)
+
+### Fixed
+- A failure while setting up the connection — certificate verification, DNS, connection refused — no longer ends in a Python traceback. It is reported like every other connection error: a readable message in human mode, a `connection` event with `status: "error"` followed by `done` / `config_error` in `--json` mode, and exit code `2` (was `1` with a traceback on stdout/stderr, which broke NDJSON consumers).
+
+### Added
+- Certificate errors (`CERTIFICATE_VERIFY_FAILED`) come with a hint: when the Odoo server's own certificate is valid, TLS inspection by a firewall, proxy or antivirus on the local network is the usual cause. In `--json` mode the hint is the additional `hint` field of the `connection` error event.
+- 380 tests (was 377).
+
 ## Version 1.1.0 (25.11.2026)
 
 ### Added
