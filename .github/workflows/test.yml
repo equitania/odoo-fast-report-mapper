@@ -37,6 +37,11 @@ jobs:
       - name: Mypy type check
         run: uv run mypy odoo_fast_report_mapper/ --strict
 
+      # Pilot: ty is advisory. It reports findings but never fails the job.
+      - name: ty type check (pilot, advisory)
+        continue-on-error: true
+        run: uv run ty check
+
       - name: Pytest with coverage
         run: uv run pytest --cov --cov-report=term-missing --cov-report=xml
 

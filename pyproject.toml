@@ -60,6 +60,9 @@ dev = [
     { include-group = "test" },
     "ruff>=0.9.0",
     "mypy>=1.18",
+    # Pilot: ty runs next to mypy, not instead of it. Pinned exactly because a
+    # ty minor release may report new errors.
+    "ty==1.1.0",
     "types-PyYAML>=6.0.0",
     "types-tqdm>=4.66.0",
     "build>=1.0.0",
@@ -123,6 +126,14 @@ exclude_lines = [
     "if __name__ == .__main__.",
     "if TYPE_CHECKING:",
 ]
+
+# Pilot (started 04.12.2026): second type checker next to mypy. mypy stays the
+# gate; ty is advisory until the pilot is decided. Same scope as mypy.
+[tool.ty.environment]
+python-version = "3.10"
+
+[tool.ty.src]
+include = ["odoo_fast_report_mapper"]
 
 [tool.mypy]
 python_version = "3.10"
